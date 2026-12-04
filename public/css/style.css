@@ -44,6 +44,8 @@ body {
 }
 
 .header h1 { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.02em; }
+.header h1 { display: flex; align-items: center; gap: 0.6rem; }
+.header .brand-icon { width: 32px; height: 32px; border-radius: 8px; }
 
 .header nav {
   display: flex;
