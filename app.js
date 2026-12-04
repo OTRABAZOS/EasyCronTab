@@ -4,7 +4,7 @@ const { spawn } = require('child_process');
 const express = require('express');
 const path = require('path');
 const config = require('./config');
-const { readCrontab, writeCrontab, parseCrontabLines } = require('./lib/crontab');
+const { readCrontab, writeCrontab, parseCrontabLines, nameCommentLine } = require('./lib/crontab');
 const { buildSearchIndex, search } = require('./lib/search');
 const { cronToHuman, cronToFormOptions, FRECUENCIAS, DIAS_SEMANA } = require('./lib/cronSchedule');
 const { getNextRun, getRunsForDay } = require('./lib/nextRun');
@@ -42,6 +42,7 @@ app.get('/', (req, res) => {
     return {
       schedule: t.schedule,
       command: t.command,
+      name: t.name || '',
       line: t.line,
       humanSchedule,
       humanCommand,
@@ -80,6 +81,7 @@ app.get('/api/jobs', (req, res) => {
     return {
       schedule: t.schedule,
       command: t.command,
+      name: t.name || '',
       humanSchedule: cronToHuman(t.schedule),
       humanCommand: commandToDescription(t.command),
       formOptions: cronToFormOptions(t.schedule),
@@ -171,6 +173,7 @@ app.get('/api/jobs/day', (req, res) => {
   const jobsWithRuns = tasks.map(t => ({
     schedule: t.schedule,
     command: t.command,
+    name: t.name || '',
     humanSchedule: cronToHuman(t.schedule),
     humanCommand: commandToDescription(t.command),
     runs: getRunsForDay(t.schedule, dateStr)
@@ -186,7 +189,7 @@ app.get('/api/jobs/day', (req, res) => {
     slots.push({ time: timeLabel, minutesFromMidnight, jobs: [] });
   }
 
-  jobsWithRuns.forEach(({ schedule, command, humanSchedule, humanCommand, runs }) => {
+  jobsWithRuns.forEach(({ schedule, command, name, humanSchedule, humanCommand, runs }) => {
     runs.forEach(run => {
       const runDate = run instanceof Date ? run : new Date(run);
       if (runDate.getTime() < startOfDay.getTime() || runDate.getTime() > endOfDay.getTime()) return;
@@ -194,7 +197,7 @@ app.get('/api/jobs/day', (req, res) => {
       const slotIndex = Math.min(Math.floor(minutesFromMidnight / 15), slotCount - 1);
       if (slotIndex >= 0 && slotIndex < slotCount) {
         const runTime = String(runDate.getHours()).padStart(2, '0') + ':' + String(runDate.getMinutes()).padStart(2, '0');
-        slots[slotIndex].jobs.push({ schedule, command, humanSchedule, humanCommand, runTime });
+        slots[slotIndex].jobs.push({ schedule, command, name, humanSchedule, humanCommand, runTime });
       }
     });
   });
@@ -257,7 +260,10 @@ app.post('/api/jobs', (req, res) => {
       const schedule = (j.schedule || '').trim();
       const rawCommand = (j.command || '').trim();
       const command = ensureLogRedirection(rawCommand, schedule, logDir);
-      return schedule ? schedule + ' ' + command : command;
+      const cronLine = schedule ? schedule + ' ' + command : command;
+      const nameLine = nameCommentLine(j.name);
+      // El nombre va en un comentario justo encima de la línea del cron.
+      return nameLine ? nameLine + '\n' + cronLine : cronLine;
     })
     .filter(Boolean);
   const content = lines.join('\n') + (lines.length ? '\n' : '');
@@ -417,7 +423,7 @@ function startServer(port) {
   const http = require('http');
   const server = http.createServer(app);
   const listenPort = port != null ? port : PORT;
-  server.listen(listenPort, () => {
+  server.listen(listenPort, process.env.HOST || '127.0.0.1', () => {
     console.log(`EasyCronTab en http://localhost:${server.address().port}`);
   });
   server.on('error', (err) => {
