@@ -130,6 +130,10 @@
         <form id="job-form">
           <input type="hidden" id="job-edit-index" value="-1">
           <div class="form-row">
+            <label for="job-name">Nombre de la tarea (opcional)</label>
+            <input type="text" id="job-name" name="name" placeholder="Ej: Recordatorio semanal a Gerard" maxlength="200">
+          </div>
+          <div class="form-row">
             <label for="job-frequency">Frecuencia</label>
             <select id="job-frequency" name="frequency">
               <% FRECUENCIAS.forEach(function(f) { %>
@@ -414,6 +418,7 @@
           } catch (e) { nextRunStr = ''; }
         }
         var html = '<div class="job-info">';
+        if (job.name) html += '<div class="job-title">' + escapeHtml(job.name) + '</div>';
         if (nextRunStr) html += '<div class="job-next-run">' + escapeHtml(nextRunStr) + '</div>';
         html += '<div class="job-schedule-human">' + escapeHtml(job.humanSchedule || job.schedule) + '</div>';
         if (job.humanCommand) {
@@ -554,6 +559,7 @@
           document.getElementById('job-day-of-month').value = opt.dayOfMonth !== undefined ? opt.dayOfMonth : 1;
           document.getElementById('job-custom-expression').value = opt.customExpression || '';
           document.getElementById('job-command').value = j.command || '';
+          document.getElementById('job-name').value = j.name || '';
         } else {
           document.getElementById('job-frequency').value = 'daily';
           document.getElementById('job-minute-interval').value = 5;
@@ -565,6 +571,7 @@
           document.getElementById('job-day-of-month').value = 1;
           document.getElementById('job-custom-expression').value = '';
           document.getElementById('job-command').value = '';
+          document.getElementById('job-name').value = '';
         }
         showFrequencyRows();
         panel.style.display = 'block';
@@ -594,6 +601,7 @@
         var schedule = buildCronExpression(opts);
         var command = document.getElementById('job-command').value.trim();
         if (!command) return;
+        var name = document.getElementById('job-name').value.trim();
         var everyNMin = parseInt(opts.everyNHoursMinute ?? opts.minute, 10) || 0;
         var humanLabels = {
           every_n_minutes: 'Cada ' + (opts.minuteInterval || 5) + ' min',
@@ -607,7 +615,7 @@
         };
         var humanSchedule = humanLabels[opts.frequency] || schedule;
         var index = parseInt(document.getElementById('job-edit-index').value, 10);
-        var newJob = { schedule: schedule, command: command, humanSchedule: humanSchedule, formOptions: opts };
+        var newJob = { schedule: schedule, command: command, name: name, humanSchedule: humanSchedule, formOptions: opts };
         if (index >= 0 && index < jobs.length) {
           jobs[index] = newJob;
         } else {
@@ -1161,7 +1169,7 @@
         fetch('/api/jobs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ jobs: jobs.map(function (j) { return { schedule: j.schedule, command: j.command }; }) })
+          body: JSON.stringify({ jobs: jobs.map(function (j) { return { schedule: j.schedule, command: j.command, name: j.name || '' }; }) })
         })
           .then(function (r) { return r.json(); })
           .then(function (data) {
@@ -1354,7 +1362,7 @@
                 var logLabel = logStatus === 'ok' ? 'OK' : (logStatus === 'failed' ? 'Error' : 'Sin log');
                 html += '<li class="day-view-job' + (canEdit ? ' day-view-job--clickable' : '') + '" data-job-index="' + (canEdit ? idx : -1) + '">';
                 if (job.runTime) html += '<span class="day-view-job-time">' + escapeHtml(job.runTime) + '</span> ';
-                html += '<span class="day-view-job-label">' + escapeHtml(job.humanCommand || job.command || job.humanSchedule || job.schedule) + '</span>';
+                html += '<span class="day-view-job-label">' + escapeHtml(job.name || job.humanCommand || job.command || job.humanSchedule || job.schedule) + '</span>';
                 if (canEdit) {
                   html += '<span class="day-view-job-actions">';
                   html += '<span class="job-log-status job-log-status--' + logStatus + '" title="Estado">' + escapeHtml(logLabel) + '</span>';
