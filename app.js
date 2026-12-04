@@ -4,7 +4,7 @@ const { spawn } = require('child_process');
 const express = require('express');
 const path = require('path');
 const config = require('./config');
-const { readCrontab, writeCrontab, parseCrontabLines, nameCommentLine } = require('./lib/crontab');
+const { readCrontab, writeCrontab, parseCrontabLines, parseCrontabBlocks, taskKey, nameCommentLine } = require('./lib/crontab');
 const { buildSearchIndex, search } = require('./lib/search');
 const { cronToHuman, cronToFormOptions, FRECUENCIAS, DIAS_SEMANA } = require('./lib/cronSchedule');
 const { getNextRun, getRunsForDay } = require('./lib/nextRun');
@@ -13,6 +13,7 @@ const { getSettings, setReposPath, getLogsPath } = require('./lib/settings');
 const { listRepos, buildCronCommand } = require('./lib/repos');
 const { listDirectory, getBrowseRoot } = require('./lib/browse');
 const pm2 = require('./lib/pm2');
+const backups = require('./lib/backups');
 
 const pkg = require('./package.json');
 const appVersion = pkg.version || '0.0.0';
@@ -254,24 +255,75 @@ app.post('/api/jobs', (req, res) => {
   } catch (e) {
     return res.status(500).json({ ok: false, error: 'No se pudo crear la carpeta de logs: ' + (e.message || e.code) });
   }
-  const lines = jobs
+  // Leemos el crontab actual para conservar lo que la UI no gestiona: comentarios ajenos,
+  // variables de entorno (MAILTO=, PATH=...) y el pie del fichero. Si no se puede leer, no escribimos a ciegas.
+  const current = readCrontab();
+  if (!current.ok) {
+    return res.status(500).json({ ok: false, error: 'No se pudo leer el crontab actual; no se guarda para no perder datos: ' + current.error });
+  }
+  // Copia de seguridad antes de escribir; si falla, no se guarda nada.
+  const backup = backups.createBackup(current.content);
+  if (!backup.ok) {
+    return res.status(500).json({ ok: false, error: backup.error + '. No se ha guardado nada.' });
+  }
+  const { entries: currentEntries, trailer } = parseCrontabBlocks(current.content);
+  const precedingByKey = new Map();
+  currentEntries.forEach(e => {
+    const k = taskKey(e.schedule, e.command);
+    if (!precedingByKey.has(k)) precedingByKey.set(k, []);
+    precedingByKey.get(k).push(e.preceding);
+  });
+
+  const lines = [];
+  jobs
     .filter(j => j && (j.schedule || j.command))
-    .map(j => {
+    .forEach(j => {
       const schedule = (j.schedule || '').trim();
       const rawCommand = (j.command || '').trim();
       const command = ensureLogRedirection(rawCommand, schedule, logDir);
       const cronLine = schedule ? schedule + ' ' + command : command;
+      if (!cronLine) return;
+      // Una tarea editada conserva sus líneas previas: se casa por su clave original.
+      const key = taskKey(j.origSchedule != null ? j.origSchedule : schedule, j.origCommand != null ? j.origCommand : rawCommand);
+      const queue = precedingByKey.get(key);
+      const preceding = queue && queue.length ? queue.shift() : [];
+      preceding.forEach(l => lines.push(l));
       const nameLine = nameCommentLine(j.name);
-      // El nombre va en un comentario justo encima de la línea del cron.
-      return nameLine ? nameLine + '\n' + cronLine : cronLine;
-    })
-    .filter(Boolean);
+      if (nameLine) lines.push(nameLine);
+      lines.push(cronLine);
+    });
+  trailer.forEach(l => lines.push(l));
   const content = lines.join('\n') + (lines.length ? '\n' : '');
   const result = writeCrontab(content);
   if (!result.ok) {
     return res.status(500).json({ ok: false, error: result.error });
   }
-  res.json({ ok: true });
+  res.json({ ok: true, backup: backup.name });
+});
+
+// API copias: listar
+app.get('/api/backups', (req, res) => {
+  res.json({ ok: true, dir: backups.getBackupsDir(), max: backups.MAX_BACKUPS, backups: backups.listBackups() });
+});
+
+// API copias: ver contenido de una copia
+app.get('/api/backups/:name', (req, res) => {
+  const result = backups.readBackup(req.params.name);
+  if (!result.ok) return res.status(404).json(result);
+  res.json(result);
+});
+
+// API copias: restaurar (antes hace copia del crontab actual)
+app.post('/api/backups/restore', (req, res) => {
+  const b = backups.readBackup(req.body && req.body.name);
+  if (!b.ok) return res.status(400).json(b);
+  const current = readCrontab();
+  if (!current.ok) return res.status(500).json({ ok: false, error: 'No se pudo leer el crontab: ' + current.error });
+  const pre = backups.createBackup(current.content);
+  if (!pre.ok) return res.status(500).json({ ok: false, error: pre.error + '. No se ha restaurado nada.' });
+  const written = writeCrontab(b.content);
+  if (!written.ok) return res.status(500).json({ ok: false, error: written.error, backup: pre.name });
+  res.json({ ok: true, restored: req.body.name, backup: pre.name });
 });
 
 // API configuración: carpeta de repositorios

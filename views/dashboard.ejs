@@ -617,6 +617,12 @@
         var index = parseInt(document.getElementById('job-edit-index').value, 10);
         var newJob = { schedule: schedule, command: command, name: name, humanSchedule: humanSchedule, formOptions: opts };
         if (index >= 0 && index < jobs.length) {
+          // Recordamos la identidad original para que el servidor conserve los comentarios de esa tarea.
+          var prev = jobs[index];
+          newJob.origSchedule = prev.origSchedule != null ? prev.origSchedule : prev.schedule;
+          newJob.origCommand = prev.origCommand != null ? prev.origCommand : prev.command;
+        }
+        if (index >= 0 && index < jobs.length) {
           jobs[index] = newJob;
         } else {
           jobs.push(newJob);
@@ -1169,7 +1175,7 @@
         fetch('/api/jobs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ jobs: jobs.map(function (j) { return { schedule: j.schedule, command: j.command, name: j.name || '' }; }) })
+          body: JSON.stringify({ jobs: jobs.map(function (j) { return { schedule: j.schedule, command: j.command, name: j.name || '', origSchedule: j.origSchedule, origCommand: j.origCommand }; }) })
         })
           .then(function (r) { return r.json(); })
           .then(function (data) {
