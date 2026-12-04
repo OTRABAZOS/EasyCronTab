@@ -36,3 +36,16 @@ test('nameCommentLine escribe el formato de main y sanea saltos de línea', () =
 test('taskKey ignora diferencias de espacios', () => {
   assert.strictEqual(taskKey('0  9 * * 1', 'a   b'), taskKey('0 9 * * 1', 'a b'));
 });
+
+test('copias de seguridad: crea, reutiliza si es idéntica y lista', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  process.env.EASYCRONTAB_BACKUPS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ect-bk-'));
+  const b = require('../lib/backups');
+  const one = b.createBackup('0 9 * * 1 x\n');
+  assert.ok(one.ok && !one.reused);
+  assert.ok(b.createBackup('0 9 * * 1 x\n').reused);
+  assert.ok(!b.createBackup('0 9 * * 2 x\n').reused);
+  assert.strictEqual(b.listBackups().length, 2);
+  assert.strictEqual(b.readBackup(one.name).content, '0 9 * * 1 x\n');
+  assert.ok(!b.readBackup('../../etc/passwd').ok);
+});

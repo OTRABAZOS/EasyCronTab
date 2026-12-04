@@ -13,6 +13,7 @@ const { getSettings, setReposPath, getLogsPath } = require('./lib/settings');
 const { listRepos, buildCronCommand } = require('./lib/repos');
 const { listDirectory, getBrowseRoot } = require('./lib/browse');
 const pm2 = require('./lib/pm2');
+const backups = require('./lib/backups');
 
 const pkg = require('./package.json');
 const appVersion = pkg.version || '0.0.0';
@@ -260,6 +261,11 @@ app.post('/api/jobs', (req, res) => {
   if (!current.ok) {
     return res.status(500).json({ ok: false, error: 'No se pudo leer el crontab actual; no se guarda para no perder datos: ' + current.error });
   }
+  // Copia de seguridad antes de escribir; si falla, no se guarda nada.
+  const backup = backups.createBackup(current.content);
+  if (!backup.ok) {
+    return res.status(500).json({ ok: false, error: backup.error + '. No se ha guardado nada.' });
+  }
   const { entries: currentEntries, trailer } = parseCrontabBlocks(current.content);
   const precedingByKey = new Map();
   currentEntries.forEach(e => {
@@ -292,7 +298,32 @@ app.post('/api/jobs', (req, res) => {
   if (!result.ok) {
     return res.status(500).json({ ok: false, error: result.error });
   }
-  res.json({ ok: true });
+  res.json({ ok: true, backup: backup.name });
+});
+
+// API copias: listar
+app.get('/api/backups', (req, res) => {
+  res.json({ ok: true, dir: backups.getBackupsDir(), max: backups.MAX_BACKUPS, backups: backups.listBackups() });
+});
+
+// API copias: ver contenido de una copia
+app.get('/api/backups/:name', (req, res) => {
+  const result = backups.readBackup(req.params.name);
+  if (!result.ok) return res.status(404).json(result);
+  res.json(result);
+});
+
+// API copias: restaurar (antes hace copia del crontab actual)
+app.post('/api/backups/restore', (req, res) => {
+  const b = backups.readBackup(req.body && req.body.name);
+  if (!b.ok) return res.status(400).json(b);
+  const current = readCrontab();
+  if (!current.ok) return res.status(500).json({ ok: false, error: 'No se pudo leer el crontab: ' + current.error });
+  const pre = backups.createBackup(current.content);
+  if (!pre.ok) return res.status(500).json({ ok: false, error: pre.error + '. No se ha restaurado nada.' });
+  const written = writeCrontab(b.content);
+  if (!written.ok) return res.status(500).json({ ok: false, error: written.error, backup: pre.name });
+  res.json({ ok: true, restored: req.body.name, backup: pre.name });
 });
 
 // API configuración: carpeta de repositorios
