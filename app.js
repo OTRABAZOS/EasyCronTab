@@ -4,7 +4,7 @@ const { spawn } = require('child_process');
 const express = require('express');
 const path = require('path');
 const config = require('./config');
-const { readCrontab, writeCrontab, parseCrontabLines, nameCommentLine } = require('./lib/crontab');
+const { readCrontab, writeCrontab, parseCrontabLines, parseCrontabBlocks, taskKey, nameCommentLine } = require('./lib/crontab');
 const { buildSearchIndex, search } = require('./lib/search');
 const { cronToHuman, cronToFormOptions, FRECUENCIAS, DIAS_SEMANA } = require('./lib/cronSchedule');
 const { getNextRun, getRunsForDay } = require('./lib/nextRun');
@@ -254,18 +254,39 @@ app.post('/api/jobs', (req, res) => {
   } catch (e) {
     return res.status(500).json({ ok: false, error: 'No se pudo crear la carpeta de logs: ' + (e.message || e.code) });
   }
-  const lines = jobs
+  // Leemos el crontab actual para conservar lo que la UI no gestiona: comentarios ajenos,
+  // variables de entorno (MAILTO=, PATH=...) y el pie del fichero. Si no se puede leer, no escribimos a ciegas.
+  const current = readCrontab();
+  if (!current.ok) {
+    return res.status(500).json({ ok: false, error: 'No se pudo leer el crontab actual; no se guarda para no perder datos: ' + current.error });
+  }
+  const { entries: currentEntries, trailer } = parseCrontabBlocks(current.content);
+  const precedingByKey = new Map();
+  currentEntries.forEach(e => {
+    const k = taskKey(e.schedule, e.command);
+    if (!precedingByKey.has(k)) precedingByKey.set(k, []);
+    precedingByKey.get(k).push(e.preceding);
+  });
+
+  const lines = [];
+  jobs
     .filter(j => j && (j.schedule || j.command))
-    .map(j => {
+    .forEach(j => {
       const schedule = (j.schedule || '').trim();
       const rawCommand = (j.command || '').trim();
       const command = ensureLogRedirection(rawCommand, schedule, logDir);
       const cronLine = schedule ? schedule + ' ' + command : command;
+      if (!cronLine) return;
+      // Una tarea editada conserva sus líneas previas: se casa por su clave original.
+      const key = taskKey(j.origSchedule != null ? j.origSchedule : schedule, j.origCommand != null ? j.origCommand : rawCommand);
+      const queue = precedingByKey.get(key);
+      const preceding = queue && queue.length ? queue.shift() : [];
+      preceding.forEach(l => lines.push(l));
       const nameLine = nameCommentLine(j.name);
-      // El nombre va en un comentario justo encima de la línea del cron.
-      return nameLine ? nameLine + '\n' + cronLine : cronLine;
-    })
-    .filter(Boolean);
+      if (nameLine) lines.push(nameLine);
+      lines.push(cronLine);
+    });
+  trailer.forEach(l => lines.push(l));
   const content = lines.join('\n') + (lines.length ? '\n' : '');
   const result = writeCrontab(content);
   if (!result.ok) {
